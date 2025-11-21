@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HAY DAY ФЕНИКС - Колесо Удачи</title>
+<style>
+    body{margin:0;font-family:'Arial', sans-serif;display:flex;flex-direction:column;align-items:center;background:linear-gradient(to bottom,#4facfe,#00f2fe);min-height:100vh;overflow-x:hidden;}
+    h1,h2{text-align:center;margin:5px;color: white;text-shadow: 2px 2px 4px rgba(0,0,0,0.3);}
+    h1 { margin-top: 20px; }
+    
+    .wheel-wrapper{position:relative;margin:20px auto;width:350px;height:350px;}
+    @media (max-width: 400px) {
+        .wheel-wrapper { transform: scale(0.85); }
+    }
+
+    canvas#wheelCanvas{border-radius:50%;background:#fff;box-shadow: 0 10px 25px rgba(0,0,0,0.3); width:100%; height:100%;}
+    
+    .pointer{position:absolute;top:-20px;left:50%;transform:translateX(-50%);width:40px;height:50px;background:#ff3d00;clip-path: polygon(100% 0, 50% 100%, 0 0);z-index:10;filter: drop-shadow(0 4px 2px rgba(0,0,0,0.3));}
+    
+    .spin-btn{
+        position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+        width:90px;height:90px;
+        border-radius:50%;
+        background:radial-gradient(circle at 30% 30%, #ffc107, #ff8f00);
+        border: 5px solid #fff;
+        color:#5d4037; font-weight:900; font-size: 16px;
+        cursor:pointer; z-index:11;
+        box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+        transition: transform 0.1s;
+        text-transform: uppercase;
+    }
+    .spin-btn:active {transform:translate(-50%,-50%) scale(0.95);}
+    .spin-btn:disabled {background: #cfd8dc; color: #90a4ae; cursor: not-allowed; border-color: #eceff1;}
+    
+    /* تصميم العداد */
+    .counter-box {
+        background: rgba(255, 255, 255, 0.9);
+        padding: 8px 20px;
+        border-radius: 20px;
+        margin-top: 10px;
+        font-weight: bold;
+        color: #333;
+        box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+        font-size: 0.9rem;
+    }
+
+    #resultMessage{
+        margin-top:20px; min-height:60px; text-align:center;
+        font-size:1.5rem; font-weight:bold; color: white;
+        text-shadow: 1px 1px 3px rgba(0,0,0,0.5);
+        padding: 10px; border-radius: 10px;
+        background: rgba(255,255,255,0.2);
+        width: 90%; max-width: 400px;
+    }
+    
+    #confettiCanvas{position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:100;}
+</style>
+</head>
+<body>
+
+<h1>КОЛЕСО УДАЧИ</h1>
+<h2>HAY DAY ФЕНИКС</h2>
+
+<!-- العداد بالروسية فقط -->
+<div class="counter-box">
+    Всего игроков: <span id="globalCounter">...</span>
+</div>
+
+<div class="wheel-wrapper">
+    <div class="pointer"></div>
+    <canvas id="wheelCanvas" width="350" height="350"></canvas>
+    <button class="spin-btn" id="spinBtn">КРУТИТЬ</button>
+</div>
+
+<div id="resultMessage">Нажми КРУТИТЬ!</div>
+<canvas id="confettiCanvas"></canvas>
+
+<script>
+// ==========================================
+// إعدادات العداد
+// هام: غير هذا الاسم لشيء خاص بك لكي لا يختلط مع مستخدمين آخرين للكود
+// ==========================================
+const NAMESPACE = "hayday_wheel_game_unique_v2"; 
+const KEY = "spins";
+const counterSpan = document.getElementById("globalCounter");
+
+function updateGlobalCounter(increment = false) {
+    const action = increment ? "up" : ""; 
+    const url = `https://api.counterapi.dev/v1/${NAMESPACE}/${KEY}/${action}`;
+    
+    fetch(url)
+    .then(response => response.json())
+    .then(data => {
+        if(data && data.count !== undefined) {
+            counterSpan.innerText = data.count;
+        }
+    })
+    .catch(err => {
+        if(counterSpan.innerText === "...") counterSpan.innerText = "?";
+    });
+}
+
+// استدعاء العداد عند التحميل
+updateGlobalCounter(false);
+
+// ==========================================
+
+const sectors = [
+    {label:"Пшеница", icon:"🌾", type:"product"},
+    {label:"Яйцо",     icon:"🥚", type:"product"},
+    {label:"Молоко",   icon:"🥛", type:"product"},
+    {label:"Звезда",   icon:"⭐", type:"bonus"},
+    {label:"Бекон",    icon:"🥓", type:"product"},
+    {label:"Сыр",      icon:"🧀", type:"product"},
+    {label:"ФЕНИКС",   icon:"🦅", type:"grand"},
+    {label:"Доска",    icon:"🪵", type:"product"},
+    {label:"Динамит",  icon:"🧨", type:"product"},
+    {label:"Сахар",    icon:"🍚", type:"product"}
+];
+
+const colors = ['#FFF9C4', '#FFECB3', '#FFF9C4', '#E1BEE7', '#FFF9C4', '#FFECB3', '#FF5722', '#FFF9C4', '#FFECB3', '#FFF9C4'];
+
+const canvas = document.getElementById("wheelCanvas");
+const ctx = canvas.getContext("2d");
+const spinBtn = document.getElementById("spinBtn");
+const resultMsg = document.getElementById("resultMessage");
+const confettiCanvas = document.getElementById("confettiCanvas");
+const confettiCtx = confettiCanvas.getContext("2d");
+
+// التحقق من التخزين المحلي
+const STORAGE_KEY = 'hayday_wheel_played_v3'; 
+const storedPrize = localStorage.getItem(STORAGE_KEY);
+
+if (storedPrize) {
+    spinBtn.disabled = true;
+    spinBtn.innerText = "ГОТОВО";
+    resultMsg.innerHTML = `Вы уже получили приз:<br>${storedPrize}`;
+    resultMsg.style.background = "rgba(255,255,255,0.3)";
+}
+
+let currentAngle = 0; 
+let isSpinning = false;
+let audioCtx = null;
+
+function initAudio() {
+    if (!audioCtx) { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+function playTick(){
+    if(!audioCtx) return;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.frequency.value = 150; osc.type="triangle";
+    gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.05);
+    osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+}
+function playWin(isGrand){
+    if(!audioCtx) return;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.type = isGrand ? "sawtooth" : "sine";
+    if(isGrand) {
+        osc.frequency.setValueAtTime(400, audioCtx.currentTime);
+        osc.frequency.linearRampToValueAtTime(600, audioCtx.currentTime + 0.1);
+        gain.gain.value = 0.2;
+        osc.start(); osc.stop(audioCtx.currentTime + 1.0);
+    } else {
+        osc.frequency.setValueAtTime(500, audioCtx.currentTime);
+        gain.gain.value = 0.1;
+        osc.start(); osc.stop(audioCtx.currentTime + 0.5);
+    }
+}
+
+function drawWheel(angleOffset = 0){
+    const cx = canvas.width/2; const cy = canvas.height/2; 
+    const r = canvas.width/2; const arc = 2 * Math.PI / sectors.length;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    sectors.forEach((s, i) => {
+        const startAngle = i * arc + angleOffset;
+        const endAngle = startAngle + arc;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, r, startAngle, endAngle);
+        ctx.fillStyle = colors[i % colors.length];
+        ctx.fill();
+        ctx.strokeStyle = "#8D6E63"; ctx.lineWidth = 1; ctx.stroke();
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(startAngle + arc/2);
+        
+        ctx.textAlign = "right"; ctx.fillStyle = "#3E2723"; ctx.font = "bold 15px Arial";
+        ctx.fillText(s.label, r - 20, 5); 
+
+        ctx.textAlign = "center"; ctx.font = "34px Arial";
+        ctx.fillText(s.icon, r - 95, 12);
+        ctx.restore();
+    });
+    
+    ctx.beginPath(); ctx.arc(cx, cy, 25, 0, 2*Math.PI);
+    ctx.fillStyle = "white"; ctx.fill();
+    ctx.strokeStyle = "#FFB300"; ctx.lineWidth = 4; ctx.stroke();
+}
+drawWheel(0);
+
+function spin(){
+    if(isSpinning || spinBtn.disabled) return;
+    
+    initAudio();
+    isSpinning = true;
+    spinBtn.disabled = true;
+    resultMsg.innerText = "Вращаем...";
+    
+    updateGlobalCounter(true);
+
+    const index = Math.floor(Math.random() * sectors.length);
+    const sectorArc = 2 * Math.PI / sectors.length;
+    const targetAngle = (3 * Math.PI / 2); 
+    const prizeCenter = (index * sectorArc) + (sectorArc / 2);
+    
+    let rotation = targetAngle - prizeCenter - currentAngle;
+    while(rotation < 0) rotation += 2*Math.PI;
+    rotation += 5 * 2 * Math.PI; 
+
+    const duration = 4000;
+    const start = performance.now();
+    const startAngle = currentAngle;
+    let lastIdx = -1;
+
+    function animate(time){
+        const elapsed = time - start;
+        let progress = elapsed / duration;
+        if(progress > 1) progress = 1;
+        const ease = 1 - Math.pow(1 - progress, 4);
+        
+        currentAngle = (startAngle + rotation * ease) % (2*Math.PI);
+        drawWheel(currentAngle);
+
+        const deg = (currentAngle * 180 / Math.PI);
+        const currentIdx = Math.floor( (360 - deg + 90) % 360 / (360/sectors.length) );
+        if(currentIdx !== lastIdx && progress < 1){
+            playTick();
+            lastIdx = currentIdx;
+        }
+
+        if(progress < 1){
+            requestAnimationFrame(animate);
+        } else {
+            isSpinning = false;
+            handleResult(sectors[index]);
+        }
+    }
+    requestAnimationFrame(animate);
+}
+
+spinBtn.addEventListener("click", spin);
+
+function handleResult(prize){
+    stopConfetti();
+
+    // 1. استثناء النجمة
+    if(prize.type === "bonus"){
+        resultMsg.innerHTML = `⭐ ЗВЕЗДА! <br> КРУТИ ЕЩЁ РАЗ!`;
+        resultMsg.style.background = "rgba(255, 215, 0, 0.6)";
+        playWin(false);
+        spinBtn.disabled = false;
+        spinBtn.innerText = "ЕЩЁ РАЗ!";
+        return; 
+    }
+
+    // 2. القفل
+    localStorage.setItem(STORAGE_KEY, `${prize.label} ${prize.icon}`);
+    
+    spinBtn.disabled = true; 
+    spinBtn.innerText = "ГОТОВО"; 
+
+    if(prize.type === "grand"){
+        resultMsg.innerHTML = `🦅 ПОЗДРАВЛЯЕМ! <br> ВЫ ПОБЕДИТЕЛЬ!`;
+        resultMsg.style.background = "rgba(0, 255, 0, 0.5)";
+        playWin(true);
+        startConfetti();
+    } else {
+        resultMsg.innerHTML = `Вы выиграли: ${prize.label} ${prize.icon}`;
+        resultMsg.style.background = "rgba(255,255,255,0.3)";
+        playWin(false);
+    }
+}
+
+// Confetti
+let particles = []; let animId;
+function startConfetti(){
+    particles = Array.from({length:100}, ()=>({
+        x: Math.random()*canvas.width, y: Math.random()*-canvas.height,
+        c: `hsl(${Math.random()*360},100%,50%)`, v: Math.random()*5+2
+    }));
+    loopConfetti();
+}
+function loopConfetti(){
+    confettiCtx.clearRect(0,0,confettiCanvas.width,confettiCanvas.height);
+    particles.forEach(p=>{
+        p.y += p.v; if(p.y > confettiCanvas.height) p.y = -10;
+        confettiCtx.fillStyle = p.c; confettiCtx.fillRect(p.x, p.y, 6, 6);
+    });
+    animId = requestAnimationFrame(loopConfetti);
+}
+function stopConfetti(){ cancelAnimationFrame(animId); confettiCtx.clearRect(0,0,confettiCanvas.width,confettiCanvas.height); }
+
+window.onresize = () => { confettiCanvas.width = window.innerWidth; confettiCanvas.height = window.innerHeight; };
+window.onresize();
+</script>
+</body>
+</html>
+
